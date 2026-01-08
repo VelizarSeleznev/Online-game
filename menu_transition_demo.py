@@ -3,6 +3,7 @@ import random
 import time
 
 import pygame
+import pygame.gfxdraw
 
 
 SCREEN_WIDTH = 960
@@ -10,13 +11,19 @@ SCREEN_HEIGHT = 640
 FPS = 60
 SEED = 9
 
-DARK_BG = (30, 30, 30)
+DARK_BG = (34, 36, 38)
 LIGHT_BG = (246, 246, 244)
+
+ACCENT_PRIMARY = (255, 195, 120)
+ACCENT_SECONDARY = (120, 210, 255)
+ACCENT_DARK = (26, 28, 32)
+
 ICON_COLORS = [
     (255, 220, 230),
     (210, 245, 230),
     (210, 230, 255),
     (255, 240, 200),
+    (230, 210, 255),
 ]
 
 RING_COLORS = [
@@ -33,6 +40,8 @@ PALETTE = [
     (205, 175, 255),
 ]
 
+MENU_FADE_DURATION = 0.75
+
 REVEAL_DURATION = 1.05
 REVEAL_OVERSHOOT = 1.1
 
@@ -46,11 +55,20 @@ ICON_DELAY = 0.4
 ICON_BASE_RADIUS = 46
 ICON_OVERSHOOT = 0.3
 
+GACHA_COUNT = 10
+
 SPEED_PROFILE = "fast_start_fast_end"
 EASE_OUT_STOP = 0.9
 
 BACKGROUND_SQUARES = 0
 BACKGROUND_SQUARE_SIZE = (24, 52)
+
+BUTTON_RADIUS = 44
+BUTTON_MARGIN = 24
+
+MENU_BLOB_COUNT = 6
+MENU_BLOB_MIN = 120
+MENU_BLOB_MAX = 220
 
 
 def ease_out_quad(t):
@@ -80,6 +98,35 @@ def build_background(size, rng):
         x = rng.randint(40, width - 40 - square_size)
         y = rng.randint(40, height - 40 - square_size)
         pygame.draw.rect(surface, color, (x, y, square_size, square_size))
+    return surface
+
+
+def build_menu_background(size, rng):
+    width, height = size
+    surface = pygame.Surface(size)
+    top_color = (248, 242, 232)
+    bottom_color = (226, 238, 250)
+    for y in range(height):
+        t = y / max(1, height - 1)
+        color = (
+            int(top_color[0] + (bottom_color[0] - top_color[0]) * t),
+            int(top_color[1] + (bottom_color[1] - top_color[1]) * t),
+            int(top_color[2] + (bottom_color[2] - top_color[2]) * t),
+        )
+        pygame.draw.line(surface, color, (0, y), (width, y))
+
+    blob_colors = [
+        (255, 226, 214),
+        (215, 240, 250),
+        (236, 225, 255),
+        (255, 240, 210),
+    ]
+    for _ in range(MENU_BLOB_COUNT):
+        color = rng.choice(blob_colors)
+        radius = rng.randint(MENU_BLOB_MIN, MENU_BLOB_MAX)
+        x = rng.randint(-40, width + 40)
+        y = rng.randint(-40, height + 40)
+        pygame.draw.circle(surface, color, (x, y), radius)
     return surface
 
 
@@ -125,13 +172,90 @@ def spring_scale(t):
     return 1 + math.exp(-decay * t) * math.sin(omega * t) * ICON_OVERSHOOT
 
 
-def draw_center_icon(screen, scale, color):
-    width, height = screen.get_size()
+def draw_item_icon(surface, scale, color, shape):
+    width, height = surface.get_size()
     center = (width // 2, height // 2)
-    radius = int(ICON_BASE_RADIUS * scale)
-    if radius <= 0:
+    size = int(ICON_BASE_RADIUS * scale)
+    if size <= 0:
         return
-    pygame.draw.circle(screen, color, center, radius)
+    cx, cy = center
+    if shape == "circle":
+        pygame.gfxdraw.filled_circle(surface, cx, cy, size, color)
+        pygame.gfxdraw.aacircle(surface, cx, cy, size, color)
+    elif shape == "diamond":
+        points = [(cx, cy - size), (cx + size, cy), (cx, cy + size), (cx - size, cy)]
+        pygame.gfxdraw.filled_polygon(surface, points, color)
+        pygame.gfxdraw.aapolygon(surface, points, color)
+    elif shape == "hex":
+        points = []
+        for i in range(6):
+            angle = math.radians(60 * i - 30)
+            points.append((cx + math.cos(angle) * size, cy + math.sin(angle) * size))
+        pygame.gfxdraw.filled_polygon(surface, points, color)
+        pygame.gfxdraw.aapolygon(surface, points, color)
+    elif shape == "spark":
+        points = []
+        for i in range(8):
+            angle = math.radians(45 * i)
+            radius = size if i % 2 == 0 else size * 0.45
+            points.append((cx + math.cos(angle) * radius, cy + math.sin(angle) * radius))
+        pygame.gfxdraw.filled_polygon(surface, points, color)
+        pygame.gfxdraw.aapolygon(surface, points, color)
+
+
+def draw_button(surface, center, fill_color, icon_color, kind):
+    shadow_color = (18, 20, 24, 90)
+    pygame.gfxdraw.filled_circle(surface, center[0], center[1] + 4, BUTTON_RADIUS + 2, shadow_color)
+    pygame.gfxdraw.filled_circle(surface, center[0], center[1], BUTTON_RADIUS, fill_color)
+    pygame.gfxdraw.aacircle(surface, center[0], center[1], BUTTON_RADIUS, ACCENT_DARK)
+    draw_button_icon(surface, center, icon_color, kind)
+
+
+def draw_thick_line(surface, start, end, thickness, color):
+    sx, sy = start
+    ex, ey = end
+    dx = ex - sx
+    dy = ey - sy
+    length = math.hypot(dx, dy)
+    if length == 0:
+        return
+    nx = -dy / length
+    ny = dx / length
+    ox = nx * thickness / 2
+    oy = ny * thickness / 2
+    points = [
+        (sx + ox, sy + oy),
+        (sx - ox, sy - oy),
+        (ex - ox, ey - oy),
+        (ex + ox, ey + oy),
+    ]
+    pygame.gfxdraw.filled_polygon(surface, points, color)
+    pygame.gfxdraw.aapolygon(surface, points, color)
+
+
+def draw_button_icon(surface, center, color, kind):
+    cx, cy = center
+    if kind == "close":
+        offset = 16
+        thickness = 6
+        draw_thick_line(surface, (cx - offset, cy - offset), (cx + offset, cy + offset), thickness, color)
+        draw_thick_line(surface, (cx + offset, cy - offset), (cx - offset, cy + offset), thickness, color)
+    elif kind == "gacha":
+        points = []
+        outer = 18
+        inner = 8
+        for i in range(10):
+            angle = math.radians(36 * i - 90)
+            radius = outer if i % 2 == 0 else inner
+            points.append((cx + math.cos(angle) * radius, cy + math.sin(angle) * radius))
+        pygame.gfxdraw.filled_polygon(surface, points, color)
+        pygame.gfxdraw.aapolygon(surface, points, color)
+
+
+def point_in_circle(point, center, radius):
+    dx = point[0] - center[0]
+    dy = point[1] - center[1]
+    return dx * dx + dy * dy <= radius * radius
 
 
 def main():
@@ -141,13 +265,24 @@ def main():
     clock = pygame.time.Clock()
 
     bg_rng = random.Random(SEED)
+    gacha_rng = random.Random(SEED + 3)
     background = build_background((SCREEN_WIDTH, SCREEN_HEIGHT), bg_rng)
+    menu_background = build_menu_background((SCREEN_WIDTH, SCREEN_HEIGHT), bg_rng)
 
-    animating = False
-    phase = "dark"
-    start_time = 0.0
-    icon_visible = False
-    icon_color = ICON_COLORS[0]
+    menu_open = False
+    menu_animating = False
+    menu_target_open = False
+    menu_progress = 0.0
+    menu_start_time = 0.0
+
+    gacha_active = False
+    gacha_animating = False
+    gacha_start_time = 0.0
+    gacha_items = []
+    gacha_index = 0
+    current_item = None
+    item_visible = False
+
     max_radius = math.hypot(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2) + 4
 
     running = True
@@ -156,54 +291,111 @@ def main():
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
-            elif event.type == pygame.MOUSEBUTTONDOWN and not animating:
-                if phase == "dark":
-                    animating = True
-                    phase = "transition"
-                    start_time = now
-                    icon_visible = False
-                    icon_color = bg_rng.choice(ICON_COLORS)
+            elif event.type == pygame.MOUSEBUTTONDOWN:
+                mouse_pos = event.pos
+                if gacha_active:
+                    if not gacha_animating and not menu_open and gacha_index < GACHA_COUNT - 1:
+                        gacha_index += 1
+                        current_item = gacha_items[gacha_index]
+                        gacha_start_time = now
+                        gacha_animating = True
+                        item_visible = False
+                elif not menu_open and not menu_animating:
+                    menu_animating = True
+                    menu_target_open = True
+                    menu_start_time = now
+                else:
+                    close_center = (SCREEN_WIDTH - BUTTON_MARGIN - BUTTON_RADIUS, BUTTON_MARGIN + BUTTON_RADIUS)
+                    gacha_center = (SCREEN_WIDTH // 2, SCREEN_HEIGHT - BUTTON_MARGIN - BUTTON_RADIUS)
+                    if point_in_circle(mouse_pos, close_center, BUTTON_RADIUS):
+                        menu_animating = True
+                        menu_target_open = False
+                        menu_start_time = now
+                    elif menu_open and point_in_circle(mouse_pos, gacha_center, BUTTON_RADIUS):
+                        shapes = ["circle", "diamond", "hex", "spark"]
+                        gacha_items = [
+                            {
+                                "color": gacha_rng.choice(ICON_COLORS),
+                                "shape": gacha_rng.choice(shapes),
+                            }
+                            for _ in range(GACHA_COUNT)
+                        ]
+                        gacha_index = 0
+                        current_item = gacha_items[gacha_index]
+                        gacha_start_time = now
+                        gacha_active = True
+                        gacha_animating = True
+                        item_visible = False
+                        menu_open = False
+                        menu_animating = False
+                        menu_progress = 0.0
 
-        if phase == "dark" and not animating:
-            screen.blit(background, (0, 0))
-            if icon_visible:
-                draw_center_icon(screen, 1.0, icon_color)
-        elif phase == "transition":
-            screen.blit(background, (0, 0))
+        if menu_animating:
+            elapsed = now - menu_start_time
+            t = min(1.0, elapsed / MENU_FADE_DURATION)
+            eased = ease_out_quad(t)
+            if menu_target_open:
+                menu_progress = eased
+            else:
+                menu_progress = 1.0 - eased
+            if t >= 1.0:
+                menu_animating = False
+                menu_open = menu_target_open
+                menu_progress = 1.0 if menu_open else 0.0
 
-        if animating and phase == "transition":
-            elapsed = now - start_time
-            progress = min(1.0, elapsed / REVEAL_DURATION)
-            eased = apply_speed_profile(progress)
-            radius = eased * max_radius * REVEAL_OVERSHOOT
+        screen.blit(background, (0, 0))
+        if menu_progress > 0.0:
+            menu_layer = menu_background.copy()
+            menu_layer.set_alpha(int(255 * menu_progress))
+            screen.blit(menu_layer, (0, 0))
 
-            draw_reveal(screen, radius)
+        if menu_progress > 0.05:
+            ui = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+            close_center = (SCREEN_WIDTH - BUTTON_MARGIN - BUTTON_RADIUS, BUTTON_MARGIN + BUTTON_RADIUS)
+            gacha_center = (SCREEN_WIDTH // 2, SCREEN_HEIGHT - BUTTON_MARGIN - BUTTON_RADIUS)
+            draw_button(ui, close_center, ACCENT_SECONDARY, ACCENT_DARK, "close")
+            draw_button(ui, gacha_center, ACCENT_PRIMARY, ACCENT_DARK, "gacha")
+            ui.set_alpha(int(255 * min(1.0, menu_progress * 1.4)))
+            screen.blit(ui, (0, 0))
 
-            if elapsed >= RING_START_DELAY:
-                ring_elapsed = elapsed - RING_START_DELAY
-                ring_progress = min(1.0, ring_elapsed / RING_DURATION)
-                ring_eased = apply_speed_profile(ring_progress)
-                ring_radius = ring_eased * max_radius * RING_OVERSHOOT
-                inner_color = lerp_color(LIGHT_BG, DARK_BG, ring_eased)
+        if gacha_active:
+            if gacha_animating:
+                elapsed = now - gacha_start_time
+                progress = min(1.0, elapsed / REVEAL_DURATION)
+                eased = apply_speed_profile(progress)
+                radius = eased * max_radius * REVEAL_OVERSHOOT
 
-                draw_ring_transition(
-                    screen,
-                    ring_radius,
-                    RING_BAND_WIDTH,
-                    inner_color,
-                    RING_COLORS,
-                )
-                if ring_elapsed >= ICON_DELAY:
-                    icon_visible = True
-                    icon_progress = min(1.0, (ring_elapsed - ICON_DELAY) / ICON_DURATION)
-                    icon_scale = spring_scale(icon_progress)
-                    draw_center_icon(screen, icon_scale, icon_color)
+                draw_reveal(screen, radius)
 
-            total_duration = max(REVEAL_DURATION, RING_START_DELAY + RING_DURATION)
-            if elapsed >= total_duration:
-                animating = False
-                phase = "dark"
-                icon_visible = True
+                if elapsed >= RING_START_DELAY:
+                    ring_elapsed = elapsed - RING_START_DELAY
+                    ring_progress = min(1.0, ring_elapsed / RING_DURATION)
+                    ring_eased = apply_speed_profile(ring_progress)
+                    ring_radius = ring_eased * max_radius * RING_OVERSHOOT
+                    inner_color = lerp_color(LIGHT_BG, DARK_BG, ring_eased)
+
+                    draw_ring_transition(
+                        screen,
+                        ring_radius,
+                        RING_BAND_WIDTH,
+                        inner_color,
+                        RING_COLORS,
+                    )
+                    if ring_elapsed >= ICON_DELAY:
+                        icon_progress = min(1.0, (ring_elapsed - ICON_DELAY) / ICON_DURATION)
+                        icon_scale = spring_scale(icon_progress)
+                        draw_item_icon(screen, icon_scale, current_item["color"], current_item["shape"])
+
+                total_duration = max(REVEAL_DURATION, RING_START_DELAY + RING_DURATION)
+                if elapsed >= total_duration:
+                    gacha_animating = False
+                    item_visible = True
+                    if gacha_index >= GACHA_COUNT - 1:
+                        gacha_active = False
+            elif item_visible and current_item and not menu_open:
+                draw_item_icon(screen, 1.0, current_item["color"], current_item["shape"])
+        elif item_visible and current_item and not menu_open:
+            draw_item_icon(screen, 1.0, current_item["color"], current_item["shape"])
 
         pygame.display.flip()
         clock.tick(FPS)

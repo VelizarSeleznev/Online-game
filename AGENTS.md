@@ -2,7 +2,7 @@
 
 ## Project overview
 - This repo contains a small pygame experiment and a standalone menu reveal demo.
-- The menu animation in `menu_transition_demo.py` now includes a delayed three-band ring and springy center icon that animate during the white reveal, with the icon remaining visible on the dark state.
+- The menu animation in `menu_transition_demo.py` now presents a gray idle screen, a soft menu reveal with icon-only buttons, and a gacha-style loop that reuses the ring+icon reveal animation for each item.
 
 ## How to run
 - Demo: `python menu_transition_demo.py`

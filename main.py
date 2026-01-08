@@ -216,15 +216,29 @@ class GameClient:
     def __init__(self, host, port, timeout=2.0):
         self.host = host
         self.port = port
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock = socket.create_connection((host, port), timeout=timeout)
         self.sock.settimeout(timeout)
+        self.recv_buffer = b""
+
+    def _send(self, payload):
+        data = (json.dumps(payload) + "\n").encode()
+        self.sock.sendall(data)
+
+    def _recv_line(self):
+        while b"\n" not in self.recv_buffer:
+            chunk = self.sock.recv(SOCKET_BUFFER)
+            if not chunk:
+                raise RuntimeError("Server closed connection")
+            self.recv_buffer += chunk
+        line, _, rest = self.recv_buffer.partition(b"\n")
+        self.recv_buffer = rest
+        return line
 
     def init(self, existing_uid):
-        request = json.dumps({"type": "init", "uid": existing_uid}).encode()
         for attempt in range(1, 4):
-            self.sock.sendto(request, (SERVER_IP, SERVER_PORT))
+            self._send({"type": "init", "uid": existing_uid})
             try:
-                data, _ = self.sock.recvfrom(SOCKET_BUFFER)
+                data = self._recv_line()
             except socket.timeout:
                 if attempt == 3:
                     raise
@@ -249,15 +263,13 @@ class GameClient:
         self.sock.setblocking(False)
 
     def send_input(self, uid, input_data):
-        data = json.dumps({"type": "input", "input": input_data, "uid": uid}).encode()
-        self.sock.sendto(data, (self.host, self.port))
+        self._send({"type": "input", "input": input_data, "uid": uid})
 
     def send_gacha_roll(self, uid, count):
-        data = json.dumps({"type": "gacha_roll", "uid": uid, "count": count}).encode()
-        self.sock.sendto(data, (self.host, self.port))
+        self._send({"type": "gacha_roll", "uid": uid, "count": count})
 
     def send_select_item(self, uid, shape, color_index, secret):
-        data = json.dumps(
+        self._send(
             {
                 "type": "select_item",
                 "uid": uid,
@@ -265,24 +277,30 @@ class GameClient:
                 "color_index": color_index,
                 "secret": secret,
             }
-        ).encode()
-        self.sock.sendto(data, (self.host, self.port))
+        )
 
     def recv_messages(self):
         while True:
             try:
-                data, _ = self.sock.recvfrom(SOCKET_BUFFER)
+                data = self.sock.recv(SOCKET_BUFFER)
+                if not data:
+                    break
             except BlockingIOError:
                 break
-            try:
-                payload = json.loads(data.decode())
-            except json.JSONDecodeError:
-                continue
-            yield payload
+            except socket.timeout:
+                break
+            self.recv_buffer += data
+            while b"\n" in self.recv_buffer:
+                line, _, rest = self.recv_buffer.partition(b"\n")
+                self.recv_buffer = rest
+                try:
+                    payload = json.loads(line.decode())
+                except json.JSONDecodeError:
+                    continue
+                yield payload
 
     def send_pong(self, uid):
-        data = json.dumps({"type": "pong", "uid": uid}).encode()
-        self.sock.sendto(data, (self.host, self.port))
+        self._send({"type": "pong", "uid": uid})
 
 
 def load_uid():

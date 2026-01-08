@@ -1,4 +1,7 @@
-import socket, json, time
+import json
+import socketserver
+import threading
+import time
 import uuid
 import sqlite3
 import random
@@ -231,6 +234,7 @@ def handle_gacha_roll(message, addr, players):
     if not uid:
         return None
     ensure_player(players, uid)
+    players[uid]['last_seen'] = time.time()
     count = message.get('count', 1)
     if count not in (1, 10):
         count = 1
@@ -253,6 +257,7 @@ def handle_select_item(message, addr, players):
     if secret:
         color_index = GACHA_SECRET_COLOR_INDEX
     ensure_player(players, uid)
+    players[uid]['last_seen'] = time.time()
     set_player_selection(uid, shape, color_index, secret)
     return {
         'type': 'select_ack',
@@ -279,49 +284,62 @@ def process_message(message, addr, players):
         return response, None
     return None, f"Received message from {message.get('uid', addr)}"
 
-def ping_and_prune(sock, players, last_ping_time):
-    now = time.time()
-    if now - last_ping_time >= PING_INTERVAL:
-        for player in players.values():
-            if player.get('addr'):
-                ping = {'type': 'ping'}
-                sock.sendto(json.dumps(ping).encode(), player['addr'])
-        last_ping_time = now
+def prune_inactive(players, players_lock):
+    while True:
+        time.sleep(PING_INTERVAL)
+        now = time.time()
+        with players_lock:
+            stale_uids = [
+                uid for uid, player in players.items()
+                if now - player.get('last_seen', now) > INACTIVE_TIMEOUT
+            ]
+            for uid in stale_uids:
+                players.pop(uid, None)
 
-    stale_uids = [
-        uid for uid, player in players.items()
-        if now - player.get('last_seen', now) > INACTIVE_TIMEOUT
-    ]
-    for uid in stale_uids:
-        players.pop(uid, None)
-    return last_ping_time
+
+class GameRequestHandler(socketserver.StreamRequestHandler):
+    def handle(self):
+        while True:
+            line = self.rfile.readline()
+            if not line:
+                break
+            try:
+                message = json.loads(line.decode())
+            except json.JSONDecodeError:
+                continue
+            with self.server.players_lock:
+                response, log_line = process_message(
+                    message,
+                    self.client_address,
+                    self.server.players,
+                )
+            if response is not None:
+                self.wfile.write((json.dumps(response) + "\n").encode())
+                self.wfile.flush()
+            if log_line:
+                print(log_line)
+
+
+class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    allow_reuse_address = True
+
 
 def run_server(host='localhost', port=12345):
     players_db_setup()
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind((host, port))
-    sock.setblocking(False)
-
     players = {}
-    last_ping_time = time.time()
+    players_lock = threading.Lock()
 
-    while True:
-        try:
-            data, addr = sock.recvfrom(SOCKET_BUFFER)
-            try:
-                message = json.loads(data.decode())
-            except json.JSONDecodeError:
-                message = None
+    cleanup_thread = threading.Thread(
+        target=prune_inactive,
+        args=(players, players_lock),
+        daemon=True,
+    )
+    cleanup_thread.start()
 
-            response, log_line = process_message(message, addr, players)
-            if response is not None:
-                sock.sendto(json.dumps(response).encode(), addr)
-            if log_line:
-                print(log_line)
-        except BlockingIOError:
-            pass  # No data received, continue looping
-        last_ping_time = ping_and_prune(sock, players, last_ping_time)
-        time.sleep(0.01)
+    with ThreadedTCPServer((host, port), GameRequestHandler) as server:
+        server.players = players
+        server.players_lock = players_lock
+        server.serve_forever(poll_interval=0.1)
 
 if __name__ == "__main__":
     run_server()

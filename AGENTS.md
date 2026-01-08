@@ -2,7 +2,7 @@
 
 ## Project overview
 - This repo contains a small pygame experiment and a standalone menu reveal demo.
-- The menu animation in `menu_transition_demo.py` now presents a gray idle screen, a soft menu reveal with icon-only buttons, and a gacha-style loop that reuses the ring+icon reveal animation for each item.
+- The menu animation in `menu_transition_demo.py` now presents a gray idle screen with two entry buttons (gacha and collection), a gacha menu that drives the ring+icon reveal animation, and a collection grid that shows all color/shape combos with locked items gray.
 
 ## How to run
 - Demo: `python menu_transition_demo.py`
